@@ -141,6 +141,9 @@ svg { flex: none; }
 .verdict-label { font-size: 9px; font-weight: 780; letter-spacing: .12em; }
 .verdict h2 { font-size: 20px; margin-top: 2px; }
 .verdict-head p { margin-top: 3px; font-size: 12px; }
+.draft-summary { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, .9fr); gap: 8px 12px; padding: 11px 14px; color: var(--ink); border-bottom: 1px solid var(--line); }
+.draft-summary dt { color: var(--muted); font-size: 10px; font-weight: 650; }
+.draft-summary dd { margin: 2px 0 0; font-size: 13px; font-weight: 670; overflow-wrap: anywhere; }
 .checks { display: grid; gap: 9px; list-style: none; margin: 0; padding: 10px 13px; }
 .checks li { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; }
 .checks li svg { margin-top: 2px; color: var(--good); }

@@ -1,13 +1,21 @@
-import { fieldKeys, type FieldKey, type Invoice, type LineItem } from "./invoice";
+import { fieldKeys, type Invoice, type LineItem } from "./invoice";
 
-// Accept UK-style amounts plus plain decimals. A value must appear in the source text.
-const numberToken = String.raw`[+-]?(?:[£€$]\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
-const amountColumn = new RegExp(String.raw`^(.+?)\s+(${numberToken})\s+(${numberToken})\s+(${numberToken})$`);
-const dateToken = String.raw`(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{1,2}\s+[A-Za-z]+\s+\d{4})`;
+const digits = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
+const amountToken = String.raw`(?:(?:[+-]?\s*[£€$]?|[£€$]\s*[+-]?)\s*${digits}|\(\s*[£€$]?\s*${digits}\s*\))`;
+const dateToken = String.raw`(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{1,2}\s+[A-Za-z]+\.?\s+\d{4})`;
+const referenceToken = String.raw`(?!(?:number|no|ref|reference|date|due|invoice|po|purchase|currency|subtotal|total|amount|payment|balance)(?=\s|:|$))[A-Z0-9][A-Z0-9._/-]*`;
+const currencies = String.raw`(?:GBP|EUR|USD|CAD|AUD|NZD|CHF|INR)`;
+const subtotalLabel = String.raw`(?:sub[ -]?total|net\s+(?:total|amount)|total\s+(?:before\s+tax|excl\.?\s+(?:vat|tax)))`;
+const taxLabel = String.raw`(?:(?:sales\s+)?tax|vat)(?:\s+(?:total|amount))?(?:\s*\(?\d+(?:\.\d+)?\s*%\)?)?`;
+const grandLabel = String.raw`(?:(?:grand|invoice)\s+total|total\s+(?:due|payable|incl\.?\s+(?:vat|tax)))`;
+const dueLabel = String.raw`(?:(?:amount|balance)\s+due|amount\s+payable)`;
+const totalBoundary = new RegExp(String.raw`^(?:${subtotalLabel}|${taxLabel}|${grandLabel}|${dueLabel}|total)\b`, "i");
+const referenceLabel = String.raw`(?:inv(?:oice)?\.?\s*(?:number|no\.?|ref(?:erence)?|id)|document\s+(?:number|no\.?|ref(?:erence)?))`;
 
-function number(value?: string) {
+function printedNumber(value?: string) {
   if (!value) return null;
-  const numeric = Number(value.replace(/[£€$,\s]/g, ""));
+  const clean = value.replace(/[£€$,\s]/g, "");
+  const numeric = Number(clean.startsWith("(") ? "-" + clean.slice(1, -1) : clean);
   return Number.isFinite(numeric) ? numeric : null;
 }
 
@@ -24,85 +32,119 @@ function normalizeDate(value: string | null) {
   return monthIndex < 0 ? null : `${year}-${String(monthIndex + 1).padStart(2, "0")}-${day.padStart(2, "0")}`;
 }
 
+function readLabel(lines: string[], label: string, value: string) {
+  const pattern = new RegExp(String.raw`(?:^|\s{2,})(?:${label})(?:\s*[:#]\s*|\s+)(${value})`, "i");
+  for (const line of lines) {
+    const match = line.match(pattern);
+    if (match) return match[1].trim();
+  }
+  return null;
+}
+
+function printedTotal(lines: string[], label: string) {
+  const pattern = new RegExp(
+    String.raw`^(?:${label})\s*[:.]?\s*(?:${currencies}\s+)?(${amountToken})(?:\s+${currencies})?\s*$`, "i",
+  );
+  for (const line of [...lines].reverse()) {
+    const match = line.match(pattern);
+    if (match) return printedNumber(match[1]);
+  }
+  return null;
+}
+
+function lineColumns(line: string) {
+  if (!/\b(?:description|items?|services?)\b/i.test(line) || !/\b(?:amount|total|extended|net)\b/i.test(line)) return null;
+  return {
+    quantity: /\b(?:qty|quantity|units)\b/i.test(line),
+    unitPrice: /\b(?:price|rate|unit cost)\b/i.test(line),
+  };
+}
+
 function readLineItems(lines: string[]): LineItem[] {
-  let inTable = false;
+  let columns: ReturnType<typeof lineColumns> = null;
+  let row: RegExp | null = null;
   const items: LineItem[] = [];
   for (const line of lines) {
-    if (/\b(?:description|item)\b.*\b(?:qty|quantity)\b/i.test(line)) { inTable = true; continue; }
-    if (/^(?:sub[ -]?total|tax|vat|grand\s+total|total\s+due|total)\b/i.test(line)) inTable = false;
-    if (!inTable) continue;
-    const columns = line.match(amountColumn);
-    if (columns) {
-      items.push({
-        description: columns[1].trim(), quantity: number(columns[2]),
-        unit_price: number(columns[3]), line_total: number(columns[4]),
-      });
+    const header = lineColumns(line);
+    if (header && !totalBoundary.test(line)) {
+      columns = header;
+      const numericColumns = 1 + Number(header.quantity) + Number(header.unitPrice);
+      row = new RegExp(String.raw`^(.+?)${String.raw`\s+(${amountToken})`.repeat(numericColumns)}$`);
+      continue;
     }
+    if (totalBoundary.test(line) || /^(?:payment\s+terms|notes|bank\s+details)\b/i.test(line)) {
+      columns = null;
+      row = null;
+    }
+    if (!columns || !row) continue;
+    const match = line.match(row);
+    if (!match) continue;
+    const [, description, first, second] = match;
+    items.push({
+      description: description.trim(),
+      quantity: columns.quantity ? printedNumber(first) : null,
+      unit_price: columns.unitPrice ? printedNumber(columns.quantity ? second : first) : null,
+      line_total: printedNumber(match.at(-1)),
+    });
   }
   return items;
 }
 
-function printedCurrency(text: string) {
-  const explicit = text.match(/\b(GBP|EUR|USD|CAD|AUD|NZD|CHF|INR)\b/i)?.[1];
-  if (explicit) return explicit.toUpperCase();
-  if (text.includes("£")) return "GBP";
-  if (text.includes("€")) return "EUR";
+function printedCurrency(lines: string[], text: string) {
+  const labelled = readLabel(lines, String.raw`(?:invoice\s+)?currency`, currencies);
+  if (labelled) return labelled.toUpperCase();
+  const explicit = new Set(text.match(new RegExp(String.raw`\b${currencies}\b`, "gi"))?.map(code => code.toUpperCase()));
+  if (explicit.size) return explicit.size === 1 ? explicit.values().next().value ?? null : null;
+  if (text.includes("£") && !text.includes("€")) return "GBP";
+  if (text.includes("€") && !text.includes("£")) return "EUR";
   return null;
+}
+
+function supplierHeader(lines: string[]) {
+  const recipient = lines.findIndex(line => /^(?:bill\s+to|ship\s+to|customer\s*:|sold\s+to)\b/i.test(line));
+  return lines.slice(0, recipient < 0 ? 10 : Math.min(10, recipient))
+    .map(line => line.replace(/\s{2,}(?:tax\s+)?invoice\b.*$/i, "").trim())
+    .filter(line => /[a-z]{2}/i.test(line) &&
+      !/^(?:(?:tax\s+)?invoice\b|inv\.?\s*(?:date|no|number)\b|document\s+(?:ref|number)\b|p\.?o\.?\s+(?:no|number)\b|supplier\b|vendor\b|purchase\s+order\b|issued\b|date\b|due\b|payment\b|currency\b|vat\b|tax\b|company\s+(?:no|number)\b|tel\b|phone\b|email\b)/i.test(line));
 }
 
 export function parseOcrInvoice(raw: string): Invoice {
   const text = raw.replace(/[‐‑‒–−]/g, "-");
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const read = (label: string, value: string) => {
-    const pattern = new RegExp(`(?:^|\\b)${label}\\s*[:#.]?\\s*(${value})`, "i");
-    for (const line of lines) {
-      const match = line.match(pattern);
-      if (match) return match[1];
-    }
-    return null;
-  };
-  const amountAt = (label: string) => {
-    const pattern = new RegExp(String.raw`^${label}\s*[:.]?\s*(?:[A-Z]{3}\s+)?(${numberToken})\s*$`, "i");
-    for (const line of [...lines].reverse()) {
-      const match = line.match(pattern);
-      if (match) return number(match[1]);
-    }
-    return null;
-  };
-
-  const headerEnd = lines.findIndex(line => /^(?:bill\s+to|invoice\s+(?:no\b|number\b|date\b|#)|po\s+number\b|date\s*:)/i.test(line));
-  const header = lines.slice(0, headerEnd < 0 ? 4 : Math.min(5, headerEnd))
-    .map(line => line.replace(/\s+\b(?:tax\s+)?invoice\s*$/i, "").trim())
-    .filter(line => /[a-z]{2}/i.test(line) && !/^(?:tax\s+)?invoice$/i.test(line));
-  const vendorName = read("supplier(?: name)?|vendor(?: name)?", String.raw`[^:]+$`) ?? header[0] ?? null;
-  const vendorAddress = read("supplier address|vendor address", String.raw`[^:]+$`)
-    ?? header.slice(1).find(line => /\d/.test(line) && !/^(?:vat|tax|company|tel|phone|email)\b/i.test(line)) ?? null;
-  const invoiceNumber = read(
-    "invoice\\s*(?:number\\b|no\\.?\\b|#|ref(?:erence)?\\b)", String.raw`[A-Z0-9][A-Z0-9/-]*`,
-  );
-  const poNumber = read(
-    "(?:purchase\\s+order(?:\\s+(?:number|no\\.?)\\b)?|p\\.?o\\.?\\s*(?:number\\b|no\\.?\\b|#))",
-    String.raw`[A-Z0-9][A-Z0-9/-]*`,
-  );
+  const tableStart = lines.findIndex(line => lineColumns(line) !== null);
+  const metadata = lines.slice(0, tableStart < 0 ? 25 : tableStart);
+  const header = supplierHeader(metadata);
+  const vendorName = metadata.find(line => /^(?:supplier|vendor|seller)(?:\s+name)?\s*:\s*\S/i.test(line))
+      ?.replace(/^(?:supplier|vendor|seller)(?:\s+name)?\s*:\s*/i, "").split(/\s{2,}/)[0] ||
+    header.find(line => !/^\d/.test(line)) || null;
+  const vendorAddress = readLabel(metadata, String.raw`(?:supplier|vendor|seller)\s+address`, String.raw`.+?(?=\s{2,}|$)`)
+    ?? header.slice(1).find(line => /^\d/.test(line) && /[a-z]{2}/i.test(line)) ?? null;
+  const documentTitleRef = metadata.map(line => line.match(/^\s*(?:tax\s+)?invoice\s+([A-Z0-9][A-Z0-9._/-]*)\s*$/i)?.[1])
+    .find(value => value && /\d/.test(value));
+  const invoiceNumber = readLabel(metadata, referenceLabel, referenceToken)
+    ?? metadata.map(line => line.match(/^\s*(?:tax\s+)?invoice\s*#\s*([A-Z0-9][A-Z0-9._/-]*)/i)?.[1]).find(Boolean)
+    ?? documentTitleRef ?? null;
+  const poNumber = readLabel(metadata, String.raw`(?:purchase\s+order|p\.?o\.?)\s+(?:number|no\.?|ref)`, referenceToken)
+    ?? readLabel(metadata, String.raw`(?:purchase\s+order|p\.?o\.?)(?=\s*[:#])`, referenceToken);
   const values = {
     vendor_name: vendorName,
     vendor_address: vendorAddress,
     invoice_number: invoiceNumber,
     po_number: poNumber,
-    invoice_date: normalizeDate(read("invoice\\s+date\\b", dateToken)),
-    due_date: normalizeDate(read("(?:payment\\s+)?due\\s+date\\b", dateToken)),
-    currency: printedCurrency(text),
+    invoice_date: normalizeDate(readLabel(metadata, String.raw`(?:inv(?:oice)?\.?\s+date|issue\s+date|date\s+of\s+issue|issued(?:\s+on)?)`, dateToken)),
+    due_date: normalizeDate(readLabel(metadata, String.raw`(?:(?:payment\s+)?due(?:\s+(?:date|on))?|payable\s+by)`, dateToken)),
+    currency: printedCurrency(metadata, text),
     line_items: readLineItems(lines),
-    subtotal: amountAt("sub[ -]?total"),
-    tax_amount: amountAt(String.raw`(?:(?:sales\s+)?tax|vat)(?:\s*\(?\d+(?:\.\d+)?%\)?)?`),
-    total_amount: amountAt(String.raw`(?:grand\s+total|invoice\s+total|total\s+due|amount\s+due|balance\s+due|total)`),
+    subtotal: printedTotal(lines, subtotalLabel),
+    tax_amount: printedTotal(lines, taxLabel),
+    total_amount: printedTotal(lines, grandLabel) ?? printedTotal(lines, "total") ?? printedTotal(lines, dueLabel),
   };
-  const evidence = Object.fromEntries(fieldKeys.map((field: FieldKey) => {
+  const evidence = Object.fromEntries(fieldKeys.map(field => {
     const value = values[field];
     const found = Array.isArray(value) ? value.length > 0 : value !== null;
     return [field, found
-      ? { confidence: "medium", reason: "Read by on-device OCR. Check against the source." }
-      : { confidence: "low", reason: "No matching text was recognised by on-device OCR." }];
+      ? { confidence: "medium", reason: "Read on this device. Check against the source." }
+      : { confidence: "low", reason: "No matching text was recognised on this device." }];
   })) as Invoice["evidence"];
 
   return { ...values, evidence };

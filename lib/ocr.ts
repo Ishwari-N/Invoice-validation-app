@@ -50,15 +50,41 @@ async function readPdf(
       signal.throwIfAborted();
       onMessage(`Reading page ${pageNumber} of ${pdf.numPages}`);
       const page = await pdf.getPage(pageNumber);
-      const original = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: maxEdge / Math.max(original.height, original.width) });
-      const { canvas } = newCanvas(viewport.width, viewport.height);
       try {
-        await page.render({ canvas, viewport }).promise;
-        pages.push(await readCanvas(canvas));
+        const { items } = await page.getTextContent();
+        const glyphs = items.flatMap(item => "str" in item && item.str.trim() ? [{
+          text: item.str, x: item.transform[4], y: item.transform[5], width: item.width,
+        }] : []);
+        const rows: (typeof glyphs)[] = [];
+        for (const glyph of glyphs.sort((a, b) => b.y - a.y)) {
+          const last = rows.at(-1);
+          if (last && Math.abs(last[0].y - glyph.y) <= 2) last.push(glyph);
+          else rows.push([glyph]);
+        }
+        const lines = rows.map(row => {
+          const sorted = row.sort((a, b) => a.x - b.x);
+          return sorted.map((glyph, index) => {
+            const previous = sorted[index - 1];
+            const gap = previous ? glyph.x - previous.x - previous.width : 0;
+            return (gap > 9 ? "  " : gap > 1 ? " " : "") + glyph.text;
+          }).join("");
+        });
+        const embeddedText = lines.join("\n");
+        if (lines.length >= 4 && embeddedText.trim().length >= 80 && /\d/.test(embeddedText)) {
+          pages.push(embeddedText);
+          continue;
+        }
+        const original = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: maxEdge / Math.max(original.height, original.width) });
+        const { canvas } = newCanvas(viewport.width, viewport.height);
+        try {
+          await page.render({ canvas, viewport }).promise;
+          pages.push(await readCanvas(canvas));
+        } finally {
+          canvas.width = 0;
+        }
       } finally {
         page.cleanup();
-        canvas.width = 0;
       }
     }
     return pages.join("\n");

@@ -5,7 +5,7 @@ import {
   FileText, Flag, ListChecks, Minus, Plus, ScanLine, Trash2,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { amountFields, decisionLabels, labels, type Confidence, type FieldKey, type Invoice, type LineItem } from "@/lib/invoice";
+import { amount, amountFields, decisionLabels, labels, type Confidence, type FieldKey, type Invoice, type LineItem } from "@/lib/invoice";
 import type { Validation } from "@/lib/validator";
 
 export type Source = { name: string; url: string; kind: "pdf" | "image"; reader: "sample" | "gemini" | "device" };
@@ -41,7 +41,9 @@ const summaries = {
   SAFE_TO_APPROVE: "The invoice passed all required checks.",
 };
 
-function DecisionBanner({ validation }: { validation: Validation }) {
+function DecisionBanner({ validation, invoice, needsTranscriptionCheck }: {
+  validation: Validation; invoice: Invoice; needsTranscriptionCheck: boolean;
+}) {
   const { status, checks } = validation;
   const flags = checks.filter(check => check.result === "block" || check.result === "review");
   const remaining = checks.filter(check => check.result === "pass" || check.result === "skipped");
@@ -49,8 +51,16 @@ function DecisionBanner({ validation }: { validation: Validation }) {
   return <section className={`panel verdict ${tones[status]}`} aria-labelledby="verdict-title">
     <header className="verdict-head" aria-live="polite">
       <StatusIcon size={25} strokeWidth={1.8} />
-      <div><div className="verdict-label">VALIDATION VERDICT</div><h2 id="verdict-title">{decisionLabels[status]}</h2><p>{summaries[status]}</p></div>
+      <div><div className="verdict-label">VALIDATION VERDICT</div><h2 id="verdict-title">{decisionLabels[status]}</h2>
+        <p>{status === "NEEDS_REVIEW" && needsTranscriptionCheck
+          ? "Compare the extracted values with this file and confirm the transcription. Check any other flags below."
+          : summaries[status]}</p></div>
     </header>
+    <dl className="draft-summary" aria-label="Extracted invoice summary">
+      <div><dt>Supplier</dt><dd>{invoice.vendor_name?.trim() || "Unread"}</dd></div>
+      <div><dt>Invoice number</dt><dd>{invoice.invoice_number?.trim() || "Unread"}</dd></div>
+      <div><dt>Grand total</dt><dd>{invoice.total_amount === null ? "Unread" : amount(invoice.total_amount, invoice.currency)}</dd></div>
+    </dl>
     {flags.length > 0 && <ul className="checks flag-checks">{flags.map(check => <li key={check.title}>
       {check.result === "block" ? <CircleSlash size={16} /> : <CircleAlert size={16} />}
       <div><strong>{check.title}</strong><p>{check.detail}</p></div>
@@ -100,7 +110,7 @@ export function Review({ source, invoice, validation, busy, verified, onVerify, 
     <div className="review-grid">
       <Viewer key={source.url} source={source} />
       <div className="review-controls">
-        <DecisionBanner validation={validation} />
+        <DecisionBanner validation={validation} invoice={invoice} needsTranscriptionCheck={source.reader === "device" && !verified} />
         <section className="panel details-panel" aria-labelledby="details-title">
           <div className="panel-heading"><h2 id="details-title">Invoice details</h2><p>Validation updates as you edit. Badges show the original AI confidence.</p></div>
           <div className="form-grid">{detailFields.map(name => <Field key={name} name={name} invoice={invoice}>
