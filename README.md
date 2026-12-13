@@ -53,6 +53,6 @@ I used Codex to help implement, test, and document the app and prepare fictional
 
 I would test a representative set of redacted council invoices, agree on acceptable extraction errors, and add the council's actual ERP export format. Before connecting payments, I would move the ledger to a shared database with transactional duplicate checks, add sign-in and approval roles, and implement the council's retention policy.
 
-## Demo: [3:59 walkthrough](demo.mp4)
+## Demo: [Watch the demo video](https://drive.google.com/file/d/1xVLSDH_yv1d-a5EsfrpkRoOuaK9CGNpg/view?usp=sharing)
 
-The recording shows an earlier PDF confirmation flow. For the current behaviour, use the [live app](https://invoice-validation-app.vercel.app).
+[Silent project overview (3:59)](overview.mp4). The overview shows an earlier PDF confirmation flow.
