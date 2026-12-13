@@ -2,52 +2,57 @@
 
 ## The problem, in my words
 
-A supplier invoice can look ready to pay even when the same bill is already in the ledger or its printed amounts do not add up. I built a review desk that shows the invoice beside the extracted values and gives the clerk a decision backed by visible checks.
+Accounts payable staff should be able to see where each extracted value came from and why an invoice needs attention. Retyping invoices takes time, and a familiar-looking invoice can still be a duplicate or contain incorrect arithmetic. I built a review screen that shows the source beside the extracted fields and gives the clerk a verdict with specific reasons.
 
 ## Questions I asked (and the answers), and questions I'd still ask
 
-The brief answered how to identify exact and near duplicates, the 0.02 reconciliation tolerance, and the 10,000 supervisor threshold. I would ask the council for its ERP import schema, supplier identifiers, rules for invoice references reused across fiscal years, VAT conventions, and the approved policy for processing and retaining invoice data. The [questions and assumptions](QUESTIONS_AND_ASSUMPTIONS.md) record the open decisions.
+The challenge brief specified the duplicate rules, a 0.02 reconciliation tolerance, and a supervisor threshold of 10,000. I used those rules for the demo. I would ask the council which supplier identifier the payment system trusts, when invoice numbers can be reused, and which export format the finance team needs. I would also confirm VAT and rounding rules, who can override a block, and the policy for processing and retaining invoice data. [Questions and Assumptions](QUESTIONS_AND_ASSUMPTIONS.md)
 
 ## Assumptions I made
 
-A missing PO needs review. The duplicate search includes approved and flagged ledger records. The near-match check compares the printed numeric total across same-name records as specified. The approval threshold is applied in the printed currency without exchange-rate conversion. Clerk edits keep the original extraction confidence visible. All suppliers and samples in the demo are fictional.
+- A missing purchase order needs review. The approval threshold uses the printed currency without conversion.
+- Exact duplicate checks compare the normalized supplier name and invoice number. Near-duplicate checks compare the supplier, total, and invoice dates within three days. Both approved and flagged invoices are included in the browser ledger.
+- The test invoices and seeded ledger entries are fictional. The browser reader targets English invoices with common UK date and amount formats.
 
 ## What I built and how to run it
 
-[Open the deployed app](https://invoice-validation-app.vercel.app).
+**Try the [live app](https://invoice-validation-app.vercel.app).** Upload the [clean PDF](test-invoices/01-clean.pdf), the [PDF with a calculation error](test-invoices/12-digital-math-error.pdf), or the [PNG that matches the seeded ledger](test-invoices/02-exact-duplicate.png) to see the three verdicts.
 
-From this folder with Node.js 22 or later:
+To run locally, use Node.js 22 or later.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Choose **Browse files** and upload [the clean test PDF](test-invoices/01-clean.pdf) or any supported invoice. With no API key, the app reads usable PDF text directly and runs Tesseract in the browser on images or scanned PDF pages. Fields read from selectable PDF text can reach **Safe to Approve** as soon as the validation checks pass. OCR drafts still require transcription confirmation. The supplier, invoice number, and total appear beside the verdict, and approval remains a separate clerk action.
+Open [localhost:3000](http://localhost:3000) and choose **Browse files**. The app accepts PDF, PNG, JPEG, and WebP files up to 10 MB. On-device PDF reading is limited to 12 pages.
 
-The three one-click samples open a rendered source with prepared extraction values. They exercise the same review, validator, exports, and ledger. Use **Reset Demo Ledger** to restore the original test conditions.
+By default, selectable PDF text is read directly and scans use Tesseract in the browser. The uploaded file stays on the device. Clean text PDFs can pass once the checks clear. OCR drafts require the clerk to confirm the transcription. Edits rerun the checks, and approval is a separate action. The clerk can also flag an invoice or export the reviewed values as JSON or CSV.
 
-Gemini is optional. Copy `.env.example` to `.env.local`, set `GEMINI_API_KEY`, and restart Next.js to enable it. The server sends the original invoice to the requested `gemini-2.5-flash` endpoint, which Google now routes to Gemini 3.5 Flash-Lite. The browser reader takes over when Gemini cannot complete the upload. [Gemini model deprecations](https://ai.google.dev/gemini-api/docs/deprecations)
+The decision rules in `lib/validator.ts` check duplicate references, nearby dates and matching totals, arithmetic, required fields, and supervisor sign-off. The ledger is stored in one browser profile, so duplicate checks cover its saved records. Faint scans and unfamiliar layouts can leave fields incomplete or misread characters. The clerk can correct these beside the source.
 
-To deploy, import the repository into Vercel as a Next.js project and deploy. The browser reader needs no hosting secret. With Gemini enabled, Vercel's default 4.5 MB function request-body limit may send larger uploads to the browser reader. The app accepts files up to 10 MB, and on-device PDF reading is limited to 12 pages. [Vercel function payload limits](https://vercel.com/docs/errors/function_payload_too_large)
-
-`lib/validator.ts` checks after each edit and again against the latest saved ledger when approving. Clerk confirmation resolves on-device transcription confidence. Duplicate, arithmetic, date, and policy checks still apply. The ledger records the confirmation, decisions, and override reasons. JSON and CSV export the reviewed values. Browser storage scopes the ledger to one site and browser profile.
-
-On-device reading targets English invoices with common UK date and amount formats. Unusual labels, faint scans, or unusual line-item tables can leave fields blank or produce wrong characters. The clerk can correct them beside the source. Uploads stay on the device when Gemini is disabled.
+To enable optional Gemini extraction, copy `.env.example` to `.env.local`, set `GEMINI_API_KEY`, and restart Next.js. That mode sends the uploaded document to Gemini and falls back to the browser reader if extraction fails. For hosted use, import this repository as a Next.js project in Vercel. The default browser workflow needs no deployment secret.
 
 ## How I checked it works
 
-Run `npm test` for the validator suite, `npm run build` for the production build, and `npm run typecheck` for a standalone TypeScript check. Use the clean sample to approve, the duplicate sample to test the mandatory override, and the messy sample to observe review flags change as printed amounts and the PO are edited. [Verification log](VERIFICATION_LOG.md)
+I ran the production build and all 20 unit tests. I also tested 12 fictional invoices and compared their extracted fields, totals, and verdicts with the source. On the live site, a clean PDF passed, a £20 line error triggered review, and re-uploading a saved invoice triggered a duplicate block. The log includes errors I reproduced and what I changed, including an OCR mix-up between the letter O and zero and a faint scan that still needed a line entered by hand. [Verification log](VERIFICATION_LOG.md)
 
-I tested twelve synthetic uploads through the browser reader, including a clean digital PDF, a digital PDF with a wrong line total, an image-only PDF, a low-contrast scan, a blank scan, service-only lines, and a negative credit. I uploaded different documents in one session and compared their exported JSON against the source. Reopening the first document restored its original values after I edited the draft. The [verification log](VERIFICATION_LOG.md) records extraction errors, fixes, and the resulting decisions. I also checked overrides, supervisor flags, both exports, ledger persistence, reset, and the mobile layout. Direct Gemini extraction still needs a configured key for a successful test.
+I checked JSON and CSV exports, live edits, override notes, supervisor flags, ledger persistence, reset, and the mobile layout. Successful Gemini extraction still needs verification with a configured key.
+
+```sh
+npm test
+npm run typecheck
+npm run build
+```
 
 ## How I used AI tools
 
-I used Codex to implement and verify the application and prepare the fictional invoices. At runtime, Tesseract's local text recognition model or the configured Gemini model transcribes the invoice. TypeScript rules determine the verdict, and the clerk makes the approval decision.
+I used Codex to help implement, test, and document the app and prepare fictional invoices. At runtime, Tesseract reads scanned text and Gemini is an optional extraction mode. TypeScript rules evaluate the extracted values, and the clerk records the approval decision.
 
 ## What I'd do next with more time
 
-Before connecting real payments, confirm the council's data-processing terms, add authentication and role-based approvals, move the ledger to a shared database with transactional duplicate protection, add extraction quotas, and implement the council's ERP format and retention policy. Check live extraction against a labelled set of redacted council invoices using the verification log.
+I would test a representative set of redacted council invoices, agree on acceptable extraction errors, and add the council's actual ERP export format. Before connecting payments, I would move the ledger to a shared database with transactional duplicate checks, add sign-in and approval roles, and implement the council's retention policy.
 
-## Demo: [3–5 minute walkthrough](demo.mp4)
+## Demo: [3:59 walkthrough](demo.mp4)
 
+The recording shows an earlier PDF confirmation flow. For the current behaviour, use the [live app](https://invoice-validation-app.vercel.app).
