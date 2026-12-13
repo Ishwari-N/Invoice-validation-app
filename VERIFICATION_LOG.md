@@ -1,6 +1,6 @@
 # Invoice verification log
 
-I uploaded ten [synthetic test files](test-invoices/) in Chrome with no Gemini key configured. I compared the draft fields, printed lines, JSON exports, and verdicts with the source. I repeated different suppliers' uploads in one session and reopened the first invoice after editing its draft. The repeated review verdict reflected unconfirmed transcription. The data and JSON differed by document. Direct Gemini results require a separate run with a configured key.
+I uploaded eleven [synthetic test files](test-invoices/) in Chrome with no Gemini key configured. I compared the draft fields, printed lines, JSON exports, and verdicts with the source. I repeated different suppliers' uploads in one session and reopened the first invoice after editing its draft. The repeated review verdict reflected unconfirmed transcription. The data and JSON differed by document. Direct Gemini results require a separate run with a configured key.
 
 | Invoice File | Scenario/Edge Case | What the Tool Extracted | What It Got Wrong | How I Verified & Fixed It |
 | --- | --- | --- | --- | --- |
@@ -14,6 +14,9 @@ I uploaded ten [synthetic test files](test-invoices/) in Chrome with no Gemini k
 | [08-alternate-labels.pdf](test-invoices/08-alternate-labels.pdf) | Digital PDF with “Document ref”, “Date of issue”, “Net total”, and “Amount payable” | Borough Mechanical Ltd, BM-7Q19, 4 March to 3 April, net £1,040, tax £208, total £1,248 | The earlier build missed the reference, both dates, net total, and amount payable. It included label text in supplier fields. | Read the PDF text layer, added the labels, and compared all key fields and the pump overhaul line with the PDF. The correctly transcribed invoice was safe after clerk confirmation. |
 | [09-service-only-scan.jpg](test-invoices/09-service-only-scan.jpg) | Service invoice with description and amount columns | North Bank Surveying Ltd, NB-1883, £460 and £140 service lines, £720 total | The earlier build returned an unreadable-invoice error. The source omits quantities and unit prices. | Added support for the service table and title reference. Verified both rows and left unprinted values empty. The line calculation remains flagged for review. |
 | [10-scan-with-credit.png](test-invoices/10-scan-with-credit.png) | Parenthesised credit and trailing currency code | Town Hall Security Ltd, THS-4048, £410 service, −£65 credit, £345 net, £69 tax, £414 total | The earlier build skipped the credit and missed the net, tax, and final total labels. | Added accounting-negative and label support. Confirmed the exported negative unit price and line total, and compared the three printed totals with the source. |
+| [11-image-only-duplicate.pdf](test-invoices/11-image-only-duplicate.pdf) | Same source as 02 packaged as an image-only PDF | Northgate Grounds Ltd, NG-2026-014, £3,024 | No discrepancies found in the reviewed fields | Confirmed that the PDF has no selectable text. The browser rendered the image, read the reference and amount with OCR, and blocked the duplicate. |
 
 Also exercised WebP drag-and-drop, PDF viewing, image zoom, unsupported and mislabelled uploads, the 10 MB limit, JSON and CSV downloads, mandatory override reasons, supervisor flags, ledger persistence, reset, and the mobile layout.
+
+A cold production test also exposed an unnecessary wait for scan software before reading the digital PDF. I moved scan initialisation behind the text check and retested the alternating uploads with scan-worker downloads blocked during the digital PDF runs.
 
