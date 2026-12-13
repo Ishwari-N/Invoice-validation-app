@@ -8,7 +8,10 @@ import { useState, type ReactNode } from "react";
 import { amount, amountFields, decisionLabels, labels, type Confidence, type FieldKey, type Invoice, type LineItem } from "@/lib/invoice";
 import type { Validation } from "@/lib/validator";
 
-export type Source = { name: string; url: string; kind: "pdf" | "image"; reader: "sample" | "gemini" | "device" };
+export type Source = { name: string; url: string; kind: "pdf" | "image"; reader: "sample" | "gemini" | "device" | "pdf-text" };
+const readerLabels: Record<Source["reader"], string> = {
+  sample: "Sample invoice", gemini: "Read by Gemini", device: "Scan read on this device", "pdf-text": "Read from PDF text",
+};
 
 export function Viewer({ source }: { source: Source }) {
   const [zoom, setZoom] = useState(100);
@@ -105,7 +108,7 @@ export function Review({ source, invoice, validation, busy, verified, onVerify, 
   return <>
     <button className="back-link" onClick={onBack}><ArrowLeft size={16} /> Back to upload</button>
     <div className="page-heading"><div><h1>Review invoice</h1><p>Check the extracted details against the source before recording a decision.</p></div>
-      <span className="badge neutral"><ScanLine size={14} /> {source.reader === "sample" ? "Sample invoice" : source.reader === "gemini" ? "Read by Gemini" : "Read on this device"}</span>
+      <span className="badge neutral"><ScanLine size={14} /> {readerLabels[source.reader]}</span>
     </div>
     <div className="review-grid">
       <Viewer key={source.url} source={source} />

@@ -108,7 +108,7 @@ function supplierHeader(lines: string[]) {
       !/^(?:(?:tax\s+)?invoice\b|inv\.?\s*(?:date|no|number)\b|document\s+(?:ref|number)\b|p\.?o\.?\s+(?:no|number)\b|supplier\b|vendor\b|purchase\s+order\b|issued\b|date\b|due\b|payment\b|currency\b|vat\b|tax\b|company\s+(?:no|number)\b|tel\b|phone\b|email\b)/i.test(line));
 }
 
-export function parseOcrInvoice(raw: string): Invoice {
+export function parseOcrInvoice(raw: string, reader: "device" | "pdf-text" = "device"): Invoice {
   const text = raw.replace(/[‐‑‒–−]/g, "-");
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const tableStart = lines.findIndex(line => lineColumns(line) !== null);
@@ -142,9 +142,10 @@ export function parseOcrInvoice(raw: string): Invoice {
   const evidence = Object.fromEntries(fieldKeys.map(field => {
     const value = values[field];
     const found = Array.isArray(value) ? value.length > 0 : value !== null;
-    return [field, found
-      ? { confidence: "medium", reason: "Read on this device. Check against the source." }
-      : { confidence: "low", reason: "No matching text was recognised on this device." }];
+    if (!found) return [field, { confidence: "low", reason: "No matching text was found in the document." }];
+    return reader === "pdf-text"
+      ? [field, { confidence: "high", reason: "Read from the PDF's selectable text." }]
+      : [field, { confidence: "medium", reason: "Read on this device. Check against the source." }];
   })) as Invoice["evidence"];
 
   return { ...values, evidence };

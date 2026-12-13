@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseOcrInvoice } from "./ocr-invoice";
+import { validateInvoice } from "./validator";
 
 describe("on-device invoice layout parsing", () => {
   it("reads alternate header and total labels with populated supplier values", () => {
@@ -91,5 +92,31 @@ PO number:      Invoice date: 11/02/2026
 Total due: GBP 920.00
 `);
     expect(invoice).toMatchObject({ po_number: null, invoice_date: "2026-02-11", total_amount: 920 });
+  });
+
+  it("separates a clean text PDF verdict from a maths error and a scan draft", () => {
+    const source = `
+Civic Supplier Ltd
+Invoice number: CS-20
+PO number: PO-20
+Invoice date: 01/03/2026
+Currency: GBP
+Description    Qty   Unit price    Amount
+Street inspection    2    30.00    60.00
+Subtotal   60.00
+VAT   12.00
+Total due  72.00
+`;
+    const clean = parseOcrInvoice(source, "pdf-text");
+    const wrong = parseOcrInvoice(source.replace("30.00    60.00", "30.00    64.00"), "pdf-text");
+    const scan = parseOcrInvoice(source);
+    const date = new Date(2026, 11, 14);
+    expect(validateInvoice(clean, [], date).status).toBe("SAFE_TO_APPROVE");
+    expect(validateInvoice(wrong, [], date).checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: "Line 1 calculation", result: "review" }),
+    ]));
+    expect(validateInvoice(wrong, [], date).status).toBe("NEEDS_REVIEW");
+    expect(validateInvoice(scan, [], date).status).toBe("NEEDS_REVIEW");
+    expect(validateInvoice(clean, [{ invoice: clean }], date).status).toBe("BLOCKED");
   });
 });

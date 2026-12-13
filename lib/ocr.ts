@@ -47,6 +47,7 @@ async function readPdf(
     });
     if (pdf.numPages > maxPages) throw new Error(`On-device reading supports PDFs up to ${maxPages} pages. Split this invoice into a smaller file.`);
     const pages = [];
+    let usedOcr = false;
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
       signal.throwIfAborted();
       onMessage(`Reading page ${pageNumber} of ${pdf.numPages}`);
@@ -81,6 +82,7 @@ async function readPdf(
         try {
           await page.render({ canvas, viewport }).promise;
           pages.push(await readCanvas(canvas));
+          usedOcr = true;
         } finally {
           canvas.width = 0;
         }
@@ -88,7 +90,7 @@ async function readPdf(
         page.cleanup();
       }
     }
-    return pages.join("\n");
+    return { text: pages.join("\n"), usedOcr };
   } finally {
     signal.removeEventListener("abort", abort);
     await task.destroy().catch(() => undefined);
@@ -162,13 +164,16 @@ export async function extractOnDevice(file: File, signal: AbortSignal, onMessage
       signal.addEventListener("abort", cancel, { once: true });
     });
     signal.throwIfAborted();
-    const read = mime === "application/pdf" ? readPdf(bytes, readCanvas, signal, onMessage) : readImage(file, readCanvas);
-    const text = await Promise.race([read, aborted]);
-    const invoice = parseOcrInvoice(text);
+    const read = mime === "application/pdf"
+      ? readPdf(bytes, readCanvas, signal, onMessage)
+      : readImage(file, readCanvas).then(text => ({ text, usedOcr: true }));
+    const { text, usedOcr } = await Promise.race([read, aborted]);
+    const readerType = usedOcr ? "device" : "pdf-text";
+    const invoice = parseOcrInvoice(text, readerType);
     if (!invoice.invoice_number && invoice.total_amount === null && !invoice.line_items.length) {
       throw new Error("Could not read enough invoice fields. Try an upright, clearer scan with a visible reference and total.");
     }
-    return invoice;
+    return { invoice, reader: readerType } as const;
   } finally {
     if (cancel) signal.removeEventListener("abort", cancel);
     await reader?.then(worker => worker.terminate()).catch(() => undefined);

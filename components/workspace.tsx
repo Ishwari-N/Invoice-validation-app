@@ -131,8 +131,8 @@ export function Workspace({ geminiAvailable }: { geminiAvailable: boolean }) {
         if (!controller.signal.aborted) setReadingMessage(text);
       });
       if (!controller.signal.aborted) {
-        setSource({ ...preview, reader: "device" });
-        setInvoice(extracted);
+        setSource({ ...preview, reader: extracted.reader });
+        setInvoice(extracted.invoice);
       }
     } catch (cause) {
       if (!controller.signal.aborted) {

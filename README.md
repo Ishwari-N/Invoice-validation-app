@@ -23,7 +23,7 @@ npm ci
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Choose **Browse files** and upload [the clean test PDF](test-invoices/01-clean.pdf) or any supported invoice. With no API key, the app reads usable PDF text directly and runs Tesseract in the browser on images or scanned PDF pages. It maps text into draft fields and shows the supplier, invoice number, and total beside the verdict. Browser drafts begin as **Needs Human Review** until the clerk compares the transcription with the source. Edits clear that confirmation, and any other validation flags still apply.
+Open [http://localhost:3000](http://localhost:3000). Choose **Browse files** and upload [the clean test PDF](test-invoices/01-clean.pdf) or any supported invoice. With no API key, the app reads usable PDF text directly and runs Tesseract in the browser on images or scanned PDF pages. Fields read from selectable PDF text can reach **Safe to Approve** as soon as the validation checks pass. OCR drafts still require transcription confirmation. The supplier, invoice number, and total appear beside the verdict, and approval remains a separate clerk action.
 
 The three one-click samples open a rendered source with prepared extraction values. They exercise the same review, validator, exports, and ledger. Use **Reset Demo Ledger** to restore the original test conditions.
 
@@ -39,7 +39,7 @@ On-device reading targets English invoices with common UK date and amount format
 
 Run `npm test` for the validator suite, `npm run build` for the production build, and `npm run typecheck` for a standalone TypeScript check. Use the clean sample to approve, the duplicate sample to test the mandatory override, and the messy sample to observe review flags change as printed amounts and the PO are edited. [Verification log](VERIFICATION_LOG.md)
 
-I tested eleven synthetic uploads through the browser reader, including an image-only PDF, a low-contrast scan, a blank scan, service-only lines, and a negative credit. I uploaded different documents in one session and compared their exported JSON against the source. Reopening the first document restored its original values after I edited the previous draft. The [verification log](VERIFICATION_LOG.md) records extraction errors, fixes, and the resulting decisions. I also checked the sample workflow on desktop and at 390 pixels wide, including overrides, supervisor flags, both exports, ledger persistence, and reset. Direct Gemini extraction still needs a configured key for a successful test.
+I tested twelve synthetic uploads through the browser reader, including a clean digital PDF, a digital PDF with a wrong line total, an image-only PDF, a low-contrast scan, a blank scan, service-only lines, and a negative credit. I uploaded different documents in one session and compared their exported JSON against the source. Reopening the first document restored its original values after I edited the draft. The [verification log](VERIFICATION_LOG.md) records extraction errors, fixes, and the resulting decisions. I also checked overrides, supervisor flags, both exports, ledger persistence, reset, and the mobile layout. Direct Gemini extraction still needs a configured key for a successful test.
 
 ## How I used AI tools
 
