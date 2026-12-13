@@ -1,0 +1,8 @@
+node_modules/
+.next/
+.vercel/
+public/ocr/
+*.tsbuildinfo
+.env*
+!.env.example
+

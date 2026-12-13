@@ -1,0 +1,118 @@
+import { detectedMime, expectedMime } from "./upload";
+import { parseOcrInvoice } from "./ocr-invoice";
+
+const maxPages = 12;
+const maxEdge = 2300;
+
+function newCanvas(width: number, height: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(width);
+  canvas.height = Math.ceil(height);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("This browser could not prepare the invoice for reading.");
+  return { canvas, context };
+}
+
+async function readImage(file: File, readCanvas: (canvas: HTMLCanvasElement) => Promise<string>) {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error("This image could not be opened. Try a clearer PNG or JPEG.");
+  });
+  try {
+    const scale = Math.min(1.5, maxEdge / Math.max(bitmap.width, bitmap.height));
+    const { canvas, context } = newCanvas(bitmap.width * scale, bitmap.height * scale);
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return await readCanvas(canvas);
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function readPdf(
+  bytes: Uint8Array, readCanvas: (canvas: HTMLCanvasElement) => Promise<string>,
+  signal: AbortSignal, onMessage: (message: string) => void,
+) {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = "/ocr/pdf.worker.min.mjs";
+  const task = pdfjs.getDocument({
+    data: bytes, standardFontDataUrl: "/ocr/standard_fonts/", wasmUrl: "/ocr/pdf-wasm/",
+  });
+  const abort = () => { void task.destroy().catch(() => undefined); };
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const pdf = await task.promise.catch(() => {
+      throw new Error("This PDF could not be opened. Try an unlocked PDF or a clear image.");
+    });
+    if (pdf.numPages > maxPages) throw new Error(`On-device reading supports PDFs up to ${maxPages} pages. Split this invoice into a smaller file.`);
+    const pages = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      signal.throwIfAborted();
+      onMessage(`Reading page ${pageNumber} of ${pdf.numPages}`);
+      const page = await pdf.getPage(pageNumber);
+      const original = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: maxEdge / Math.max(original.height, original.width) });
+      const { canvas } = newCanvas(viewport.width, viewport.height);
+      try {
+        await page.render({ canvas, viewport }).promise;
+        pages.push(await readCanvas(canvas));
+      } finally {
+        page.cleanup();
+        canvas.width = 0;
+      }
+    }
+    return pages.join("\n");
+  } finally {
+    signal.removeEventListener("abort", abort);
+    await task.destroy().catch(() => undefined);
+  }
+}
+
+export async function extractOnDevice(file: File, signal: AbortSignal, onMessage: (message: string) => void) {
+  signal.throwIfAborted();
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const mime = detectedMime(bytes);
+  if (!mime || mime !== expectedMime(file.name)) throw new Error("The file contents do not match the selected format.");
+  onMessage("Preparing the on-device reader");
+  const { createWorker, OEM, PSM } = await import("tesseract.js");
+  signal.throwIfAborted();
+  const worker = await new Promise<Awaited<ReturnType<typeof createWorker>>>((resolve, reject) => {
+    const fail = () => reject(new Error("The on-device reader could not start. Reload the page and try again."));
+    const timer = window.setTimeout(fail, 30_000);
+    createWorker("eng", OEM.LSTM_ONLY, {
+      workerPath: "/ocr/worker.min.js", corePath: "/ocr", langPath: "/ocr", workerBlobURL: false,
+      errorHandler: fail,
+    }).then(resolve, fail).finally(() => window.clearTimeout(timer));
+  });
+  let stop: Promise<unknown> | undefined;
+  function terminate() {
+    stop ??= worker.terminate();
+    return stop;
+  }
+  let cancel: (() => void) | undefined;
+  try {
+    const aborted = new Promise<never>((_, reject) => {
+      cancel = () => {
+        reject(new DOMException("Extraction cancelled", "AbortError"));
+        void terminate().catch(() => undefined);
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+    const read = async () => {
+      signal.throwIfAborted();
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK, preserve_interword_spaces: "1" });
+      const readCanvas = async (canvas: HTMLCanvasElement) => (await worker.recognize(canvas)).data.text;
+      onMessage("Reading the invoice on this device");
+      return mime === "application/pdf" ? readPdf(bytes, readCanvas, signal, onMessage) : readImage(file, readCanvas);
+    };
+    const text = await Promise.race([read(), aborted]);
+    const invoice = parseOcrInvoice(text);
+    if (!invoice.invoice_number && invoice.total_amount === null && !invoice.line_items.length) {
+      throw new Error("Could not read enough invoice fields. Try an upright, clearer scan with a visible reference and total.");
+    }
+    return invoice;
+  } finally {
+    if (cancel) signal.removeEventListener("abort", cancel);
+    await terminate().catch(() => undefined);
+  }
+}
